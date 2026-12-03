@@ -97,7 +97,17 @@ section.ledger { display: flex; flex-direction: column; gap: 10px; }
 .row.colhead { font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; padding-block: 8px 6px; background: var(--chip); }
 .row.done { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
 .k-in   { grid-template-columns: minmax(0, 1fr) 120px 92px 34px; }
-.k-res  { grid-template-columns: minmax(0, 1fr) 100px 100px 82px 90px 34px; }
+.k-res  { grid-template-columns: minmax(0, 1fr) 92px 84px 190px 78px 80px 34px; }
+.row.debt { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--surface); }
+.seg button { flex: 1 1 auto; border: 0; background: transparent; color: var(--muted); font-size: .8rem; font-weight: 600; padding: 7px 6px; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button:hover { color: var(--fg); }
+.seg button.on[data-status="paid"] { background: var(--accent-soft); color: var(--accent); }
+.seg button.on[data-status="debt"] { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.seg button.on[data-status="sold"] { background: color-mix(in srgb, var(--pos) 18%, transparent); color: var(--pos); }
+.w { color: var(--warn); }
+.debtline { font-size: .85rem; color: var(--fg); background: color-mix(in srgb, var(--warn) 12%, transparent); border-radius: 8px; padding: 6px 10px; }
 .k-buy  { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr) 100px 92px 34px; }
 input[type=text] {
   width: 100%; min-width: 0; font: inherit; color: var(--fg); background: transparent;
@@ -148,6 +158,8 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   .row .del { justify-self: end; }
   .mlabel { display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding-left: 8px; }
   .k-buy .f-who { grid-column: 1 / -1; }
+  .row .f-status { grid-column: 1 / -1; }
+  .seg button { padding: 10px 6px; font-size: .85rem; }
   .margin { text-align: left; padding-left: 8px; }
   input[type=text] { font-size: 16px; padding: 8px; }
   input.num { text-align: left; }
@@ -185,6 +197,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
         <span class="amount" id="proj">0,00 €</span>
         <span class="pill" id="projPill">—</span>
         <span class="hint">Si tout l'argent attendu arrive, si tu revends tout au prix prévu et si tu achètes tous tes cadeaux.</span>
+        <span class="debtline" id="debtLine" hidden></span>
       </div>
     </div>
     <div class="breakdown" id="breakdown"></div>
@@ -260,7 +273,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   function useLocal(reason) {
     const saved = lsLoad();
     if (saved) {
-      Object.entries(saved.entries || {}).forEach(([id, d]) => entries.set(id, d));
+      Object.entries(saved.entries || {}).forEach(([id, d]) => entries.set(id, normalize(d)));
       settings = saved.settings || { start: 0 };
     }
     backend = localBackend;
@@ -294,17 +307,29 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     else setStatus(false, "Dernière modification pas enregistrée. Réessaie dans un instant.");
   }
 
+  // Resale payment: "paid" (own money) or "debt" (bought on credit); `done` = sold.
+  // Rows saved by version 5 may say status "sold": that meant paid + sold.
+  const payOf = e => (e.status === "debt" ? "debt" : "paid");
+  const normalize = e => { if (e && e.kind === "res" && e.status === "sold") { e.status = "paid"; e.done = true; } return e; };
+
   // ---------- Totals ----------
   function totals() {
-    const t = { inRecv: 0, inPend: 0, resCost: 0, resSold: 0, resPend: 0, buyDone: 0, buyPend: 0 };
+    const t = { inRecv: 0, inPend: 0, resCost: 0, resDebt: 0, resDebtGain: 0, resSold: 0, resPend: 0, buyDone: 0, buyPend: 0 };
     for (const e of entries.values()) {
       if (e.kind === "in") e.done ? (t.inRecv += e.amount || 0) : (t.inPend += e.amount || 0);
       else if (e.kind === "res") {
-        t.resCost += e.cost || 0;
-        e.done ? (t.resSold += e.price || 0) : (t.resPend += e.price || 0);
+        const cost = e.cost || 0, price = e.price || 0;
+        if (payOf(e) === "debt") {
+          // Bought on credit: nothing left the pocket, so the balance only ever gets the profit.
+          t.resDebt += cost;
+          e.done ? (t.resDebtGain += price - cost) : (t.resPend += price - cost);
+        } else {
+          t.resCost += cost;
+          e.done ? (t.resSold += price) : (t.resPend += price);
+        }
       } else if (e.kind === "buy") e.done ? (t.buyDone += e.amount || 0) : (t.buyPend += e.amount || 0);
     }
-    t.current = (settings.start || 0) + t.inRecv - t.resCost + t.resSold - t.buyDone;
+    t.current = (settings.start || 0) + t.inRecv - t.resCost + t.resSold + t.resDebtGain - t.buyDone;
     t.projected = t.current + t.inPend + t.resPend - t.buyPend;
     return t;
   }
@@ -323,12 +348,17 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       chip("Reçu", signed(t.inRecv), "p") +
       chip("Encore attendu", signed(t.inPend), "p") +
       chip("Payé pour revendre", signed(-t.resCost), "n") +
+      chip("À rembourser", fmt(t.resDebt), "w") +
       chip("Déjà revendu", signed(t.resSold), "p") +
+      (t.resDebtGain ? chip("Gagné sur reventes à crédit", signed(t.resDebtGain), t.resDebtGain < 0 ? "n" : "p") : "") +
       chip("Cadeaux achetés", signed(-t.buyDone), "n") +
       chip("Cadeaux à acheter", signed(-t.buyPend), "n");
     $("sum-in").innerHTML = `Reçu <b>${fmt(t.inRecv)}</b> · attendu <b>${fmt(t.inPend)}</b>`;
-    const resMargin = t.resSold + t.resPend - t.resCost;
-    $("sum-res").innerHTML = `Bénéfice prévu <b>${signed(resMargin)}</b>`;
+    const resMargin = t.resSold + t.resPend + t.resDebtGain - t.resCost;
+    $("sum-res").innerHTML = `Bénéfice prévu <b>${signed(resMargin)}</b>` +
+      (t.resDebt ? ` · à rembourser <b class="w">${fmt(t.resDebt)}</b>` : "");
+    $("debtLine").hidden = !t.resDebt;
+    $("debtLine").innerHTML = `Dettes à rembourser : <b class="w">${fmt(t.resDebt)}</b>. Elles ne sont pas retirées de ton solde : seul ton bénéfice compte.`;
     $("sum-buy").innerHTML = `Reste à payer <b>${fmt(t.buyPend)}</b> · déjà payé <b>${fmt(t.buyDone)}</b>`;
     const startEl = $("startInput");
     if (document.activeElement !== startEl) startEl.value = numText(settings.start);
@@ -337,6 +367,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   }
 
   // ---------- Rows ----------
+  const STATUSES = [["paid", "Payé"], ["debt", "À rembourser"]];
   const KINDS = {
     in: {
       list: "list-in", cls: "k-in", empty: "Rien pour l'instant. Ajoute ton salaire, l'argent de poche, une vente…",
@@ -349,11 +380,12 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     },
     res: {
       list: "list-res", cls: "k-res", empty: "Aucun article. Ajoute ce que tu achètes pour le revendre.",
-      head: ["Article", "Payé", "Revente", "Statut", "Bénéfice", ""],
+      head: ["Article", "Prix d'achat", "Revente", "Paiement", "Vente", "Bénéfice", ""],
       fields: [
         { key: "label", type: "text", cls: "f-label", ph: "Ex. paire de sneakers", m: "Article" },
-        { key: "cost", type: "num", ph: "0,00", m: "Payé" },
+        { key: "cost", type: "num", ph: "0,00", m: "Prix d'achat" },
         { key: "price", type: "num", ph: "0,00", m: "Revente" },
+        { key: "status", type: "status3", cls: "f-status", m: "Paiement" },
         { key: "done", type: "check", text: "Vendu" },
         { key: "_margin", type: "margin", m: "Bénéfice" },
       ],
@@ -402,6 +434,20 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
         });
         lab.append(cb, document.createTextNode(f.text));
         cell.appendChild(lab);
+      } else if (f.type === "status3") {
+        const seg = document.createElement("div");
+        seg.className = "seg"; seg.setAttribute("role", "radiogroup"); seg.setAttribute("aria-label", "Statut");
+        STATUSES.forEach(([val, text]) => {
+          const b = document.createElement("button");
+          b.type = "button"; b.dataset.status = val; b.textContent = text; b.setAttribute("role", "radio");
+          b.addEventListener("click", () => {
+            const e = entries.get(id); if (!e) return;
+            e.status = val;
+            updateRow(row, e); renderTotals(); queueWrite(id, 0);
+          });
+          seg.appendChild(b);
+        });
+        cell.appendChild(seg);
       } else if (f.type === "margin") {
         const m = document.createElement("div"); m.className = "margin"; m.dataset.margin = "1";
         cell.appendChild(m);
@@ -434,6 +480,14 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       else inp.value = e[k] || "";
     });
     row.classList.toggle("done", !!e.done);
+    if (e.kind === "res") {
+      const s = payOf(e);
+      row.classList.toggle("debt", s === "debt");
+      row.querySelectorAll(".seg button").forEach(b => {
+        const on = b.dataset.status === s;
+        b.classList.toggle("on", on); b.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    }
     const m = row.querySelector("[data-margin]");
     if (m) {
       const v = (e.price || 0) - (e.cost || 0);
@@ -480,7 +534,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     const base = { kind, label: "", done: false, created: Date.now() };
     if (kind === "in" || kind === "buy") base.amount = 0;
     if (kind === "buy") base.who = "";
-    if (kind === "res") { base.cost = 0; base.price = 0; }
+    if (kind === "res") { base.cost = 0; base.price = 0; base.status = "paid"; }
     entries.set(id, { ...base, ...data });
     renderList(kind); renderTotals();
     queueWrite(id, 0);
@@ -501,8 +555,9 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     const ex = [
       ["in", { label: "Exemple : salaire job étudiant", amount: 450, done: true }],
       ["in", { label: "Exemple : argent de Noël de mamie", amount: 50, done: false }],
-      ["res", { label: "Exemple : sneakers achetées en solde", cost: 60, price: 110, done: false }],
-      ["res", { label: "Exemple : console d'occasion", cost: 120, price: 170, done: true }],
+      ["res", { label: "Exemple : sneakers achetées en solde", cost: 60, price: 110, status: "paid", done: false }],
+      ["res", { label: "Exemple : montre achetée à crédit", cost: 30, price: 40.5, status: "debt", done: true }],
+      ["res", { label: "Exemple : console d'occasion", cost: 120, price: 170, status: "paid", done: true }],
       ["buy", { label: "Exemple : parfum", who: "Maman", amount: 45, done: false }],
       ["buy", { label: "Exemple : jeu vidéo", who: "Petit frère", amount: 35, done: true }],
     ];
@@ -536,7 +591,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       const saved = JSON.parse(await file.text());
       if (!saved || typeof saved.entries !== "object") throw new Error("format");
       entries.clear();
-      Object.entries(saved.entries).forEach(([id, d]) => { if (d && d.kind) entries.set(id, d); });
+      Object.entries(saved.entries).forEach(([id, d]) => { if (d && d.kind) entries.set(id, normalize(d)); });
       settings = saved.settings || { start: 0 };
       lsSave(); renderAll();
       if (!backend.local && backend.replaceAll) await backend.replaceAll();
@@ -565,7 +620,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   if (storageOk) setStatus(true, $("statusText").textContent);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   // ---------- Updates: the home-screen app on iPhone rarely reloads itself ----------
-  const APP_VERSION = "4";
+  const APP_VERSION = "6";
   $("footNote").insertAdjacentHTML("afterend", '<span class="ver">Version ' + APP_VERSION + '</span>');
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     const hadController = !!navigator.serviceWorker.controller;
@@ -660,7 +715,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       const next = new Map();
       snap.docs.forEach(d => {
         if (d.id === "_settings") { settings = { start: d.data().start || 0 }; return; }
-        next.set(d.id, pending[d.id] && entries.has(d.id) ? entries.get(d.id) : { ...d.data() });
+        next.set(d.id, pending[d.id] && entries.has(d.id) ? entries.get(d.id) : normalize({ ...d.data() }));
       });
       // Keep rows created here that the snapshot has not caught up with yet.
       entries.forEach((e, id) => { if (pending[id] && !next.has(id)) next.set(id, e); });

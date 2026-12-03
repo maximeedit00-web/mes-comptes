@@ -6,7 +6,8 @@ service cloud.firestore {
       allow read, delete: if request.auth != null && request.auth.uid == uid;
       allow create, update: if request.auth != null && request.auth.uid == uid
         && request.resource.data.size() <= 20
-        && request.resource.data.keys().hasOnly(['kind', 'label', 'who', 'amount', 'cost', 'price', 'done', 'created', 'start'])
+        && request.resource.data.keys().hasOnly(['kind', 'label', 'who', 'amount', 'cost', 'price', 'done', 'status', 'created', 'start'])
+        && (!('status' in request.resource.data) || request.resource.data.status in ['paid', 'debt', 'sold'])
         && request.resource.data.kind in ['in', 'res', 'buy', 'settings'];
     }
     // Everything else is closed.
