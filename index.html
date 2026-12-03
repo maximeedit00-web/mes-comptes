@@ -321,8 +321,9 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
         const cost = e.cost || 0, price = e.price || 0;
         if (payOf(e) === "debt") {
           // Bought on credit: nothing left the pocket, so the balance only ever gets the profit.
-          t.resDebt += cost;
-          e.done ? (t.resDebtGain += price - cost) : (t.resPend += price - cost);
+          // Once sold, the sale pays the debt back: the balance gets price - cost, the debt is gone.
+          if (e.done) t.resDebtGain += price - cost;
+          else { t.resDebt += cost; t.resPend += price - cost; }
         } else {
           t.resCost += cost;
           e.done ? (t.resSold += price) : (t.resPend += price);
@@ -358,7 +359,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     $("sum-res").innerHTML = `Bénéfice prévu <b>${signed(resMargin)}</b>` +
       (t.resDebt ? ` · à rembourser <b class="w">${fmt(t.resDebt)}</b>` : "");
     $("debtLine").hidden = !t.resDebt;
-    $("debtLine").innerHTML = `Dettes à rembourser : <b class="w">${fmt(t.resDebt)}</b>. Elles ne sont pas retirées de ton solde : seul ton bénéfice compte.`;
+    $("debtLine").innerHTML = `Dettes à rembourser : <b class="w">${fmt(t.resDebt)}</b>. Pas retirées de ton solde : quand tu revends, la vente rembourse la dette et seul le bénéfice s'ajoute.`;
     $("sum-buy").innerHTML = `Reste à payer <b>${fmt(t.buyPend)}</b> · déjà payé <b>${fmt(t.buyDone)}</b>`;
     const startEl = $("startInput");
     if (document.activeElement !== startEl) startEl.value = numText(settings.start);
