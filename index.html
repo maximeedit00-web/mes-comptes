@@ -107,6 +107,24 @@ section.ledger { display: flex; flex-direction: column; gap: 10px; }
 .seg button.on[data-status="debt"] { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
 .seg button.on[data-status="sold"] { background: color-mix(in srgb, var(--pos) 18%, transparent); color: var(--pos); }
 .w { color: var(--warn); }
+.repaid { grid-column: 1 / -1; order: 99; font-size: .82rem; color: var(--pos); padding: 0 8px 2px; }
+.k-res.done { background: color-mix(in srgb, var(--pos) 11%, transparent); }
+.k-res.done .f-label input { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--pos) 60%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .row.pop { animation: pop .5s ease-out; }
+  @keyframes pop { 0% { box-shadow: inset 0 0 0 2px var(--pos); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+  .toast.show { animation: toastIn .2s ease-out; }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+}
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 20;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  width: max-content; max-width: calc(100vw - 32px);
+  background: var(--fg); color: var(--bg); border-radius: 12px; padding: 10px 16px;
+  font-size: .9rem; box-shadow: 0 6px 24px rgba(0,0,0,.25);
+}
+.toast .p { color: color-mix(in srgb, var(--pos) 70%, var(--bg)); font-weight: 700; }
+.toast .n { color: color-mix(in srgb, var(--neg) 70%, var(--bg)); font-weight: 700; }
 .debtline { font-size: .85rem; color: var(--fg); background: color-mix(in srgb, var(--warn) 12%, transparent); border-radius: 8px; padding: 6px 10px; }
 .k-buy  { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr) 100px 92px 34px; }
 input[type=text] {
@@ -230,6 +248,8 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   <div id="exampleBox" hidden>
     <button class="example" id="exampleBtn">Remplir avec des exemples pour voir comment ça marche</button>
   </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <footer class="backup">
     <span id="footNote">Tes données restent sur cet appareil.</span>
@@ -431,7 +451,10 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
         const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = `${kind}-done-${id}`; cb.dataset.key = "done";
         cb.addEventListener("change", () => {
           const e = entries.get(id); if (!e) return;
+          const before = totals().current;
           e.done = cb.checked; updateRow(row, e); renderTotals(); queueWrite(id, 0);
+          showDelta(before, totals().current, cb.checked ? f.text : "Plus " + f.text.toLowerCase());
+          if (cb.checked) { row.classList.remove("pop"); void row.offsetWidth; row.classList.add("pop"); }
         });
         lab.append(cb, document.createTextNode(f.text));
         cell.appendChild(lab);
@@ -443,8 +466,11 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
           b.type = "button"; b.dataset.status = val; b.textContent = text; b.setAttribute("role", "radio");
           b.addEventListener("click", () => {
             const e = entries.get(id); if (!e) return;
+            if (e.status === val) return;
+            const before = totals().current;
             e.status = val;
             updateRow(row, e); renderTotals(); queueWrite(id, 0);
+            showDelta(before, totals().current, text);
           });
           seg.appendChild(b);
         });
@@ -455,6 +481,11 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       }
       row.appendChild(cell);
     });
+    if (kind === "res") {
+      const note = document.createElement("div");
+      note.className = "repaid"; note.dataset.note = "1"; note.hidden = true;
+      row.appendChild(note);
+    }
     const del = document.createElement("button");
     del.className = "del"; del.textContent = "×"; del.setAttribute("aria-label", "Supprimer la ligne");
     let armT;
@@ -483,7 +514,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
     row.classList.toggle("done", !!e.done);
     if (e.kind === "res") {
       const s = payOf(e);
-      row.classList.toggle("debt", s === "debt");
+      row.classList.toggle("debt", s === "debt" && !e.done);
       row.querySelectorAll(".seg button").forEach(b => {
         const on = b.dataset.status === s;
         b.classList.toggle("on", on); b.setAttribute("aria-checked", on ? "true" : "false");
@@ -495,6 +526,24 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
       m.textContent = signed(v);
       m.className = "margin " + (v < 0 ? "neg" : v > 0 ? "pos" : "");
     }
+    const note = row.querySelector("[data-note]");
+    if (note) {
+      const repaid = payOf(e) === "debt" && e.done;
+      note.hidden = !repaid;
+      if (repaid) note.textContent = `Vendu : la vente rembourse ta dette de ${fmt(e.cost)}, il te reste ${signed((e.price || 0) - (e.cost || 0))}.`;
+    }
+  }
+
+  // Short message showing how a change moved the current balance.
+  let toastT;
+  function showDelta(before, after, what) {
+    const d = Math.round((after - before) * 100) / 100;
+    const el = $("toast");
+    el.innerHTML = `<b>${what}</b> · Solde actuel ${d ? `<span class="${d < 0 ? "n" : "p"}">${signed(d)}</span>` : "inchangé"} → ${fmt(after)}`;
+    el.hidden = false;
+    el.classList.remove("show"); void el.offsetWidth; el.classList.add("show");
+    clearTimeout(toastT);
+    toastT = setTimeout(() => { el.hidden = true; }, 3200);
   }
 
   function renderList(kind) {
@@ -621,7 +670,7 @@ button:focus-visible, .check input:focus-visible { outline: 2px solid var(--acce
   if (storageOk) setStatus(true, $("statusText").textContent);
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   // ---------- Updates: the home-screen app on iPhone rarely reloads itself ----------
-  const APP_VERSION = "6";
+  const APP_VERSION = "7";
   $("footNote").insertAdjacentHTML("afterend", '<span class="ver">Version ' + APP_VERSION + '</span>');
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     const hadController = !!navigator.serviceWorker.controller;
